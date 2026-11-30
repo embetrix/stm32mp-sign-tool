@@ -2,146 +2,255 @@
 
 ![pipeline status](https://github.com/embetrix/stm32mp-sign-tool/actions/workflows/cmake-single-platform.yml/badge.svg)
 
-## Overview
+`stm32mp-sign-tool` signs STM32MP firmware images with ECDSA and verifies the
+resulting signatures. It is a lightweight, open-source alternative to
+`STM32_SigningTool_CLI` that does not require the full STM32CubeProgrammer
+installation.
 
-The `stm32mp-sign-tool` is a lightweight open-source alternative to `STM32_SigningTool_CLI` that does not require the full `STM32CubeProgrammer` installation and dependencies. 
-It is a utility for signing and verifying firmware images for STM32MP MPUs.
-It uses ECDSA (Elliptic Curve Digital Signature Algorithm) to ensure the integrity and authenticity of the firmware used in secure boot process.
+## Contents
 
-**Disclaimer:** This tool is entirely developed based on the [public specification](https://wiki.st.com/stm32mpu/wiki/STM32_header_for_binary_files) of the STM32 header format. It does not use reverse engineering or incorporate any proprietary code. Additionally, it does not implement all the functionalities of the [official ST Tools](https://wiki.st.com/stm32mpu/wiki/Signing_tool). Use this utility with care, as it is not affiliated with nor endorsed by STMicroelectronics.
+- [Supported devices and features](#supported-devices-and-features)
+- [Build, test and install](#build-test-and-install)
+- [Sign firmware images](#sign-firmware-images)
+- [Sign with a PKCS#11 token](#sign-with-a-pkcs11-token)
+- [Export public-key hashes](#export-public-key-hashes)
+- [Command-line reference](#command-line-reference)
+- [Image handling and limitations](#image-handling-and-limitations)
+- [License](#license)
+- [Contributor License Agreement](#contributor-license-agreement-cla)
 
-## Features
+## Supported devices and features
 
-- Sign/Verify firmware images with ECDSA (NIST P-256 or brainpool 256).
-- Support for HSM Token (PKCS#11).
-- Detects the [STM32 header version](https://wiki.st.com/stm32mpu/wiki/STM32_header_for_binary_files) of the firmware image.
-- Supports header v1 (STM32MP15x) and v2.2 (STM32MP23x and STM32MP25x).
-- Header v2.0 (STM32MP13x) and v2.3 (STM32MP21x) are detected but remain unsupported.
-- v2.2 signing requires eight distinct public keys and a selected key index; verification uses the authentication data embedded in the image. Signing automatically verifies its result; the CLI does not expose a standalone verification command.
+| Platform | STM32 header | Support |
+| --- | --- | --- |
+| [STM32MP15x](https://wiki.st.com/stm32mpu/wiki/STM32MP15_microprocessor) | v1 | Signing and verification |
+| [STM32MP13x](https://wiki.st.com/stm32mpu/wiki/STM32MP13_microprocessor) | v2.0 | Not supported |
+| [STM32MP23x](https://wiki.st.com/stm32mpu/wiki/STM32MP23_microprocessor), [STM32MP25x](https://wiki.st.com/stm32mpu/wiki/STM32MP25_microprocessor) | v2.2 | Signing and verification |
+| [STM32MP21x](https://wiki.st.com/stm32mpu/wiki/STM32MP21_microprocessor) | v2.3 | Not supported |
 
-## Requirements
+- ECDSA with NIST P-256 or brainpoolP256t1 keys.
+- Private keys from PEM files or PKCS#11 tokens, including HSMs.
+- Automatic header-version detection and verification after signing.
+- Public-key hash export for v1 and public-key table hash export for v2.2.
 
-- C++ compiler
-- CMake
-- OpenSSL library (>= 3.0)
-- Optional: PKCS#11 provider and tools for HSM signing
+**Disclaimer:** This tool is developed from the [public specification](https://wiki.st.com/stm32mpu/wiki/STM32_header_for_binary_files) of the STM32 header format. It does not use reverse engineering or incorporate any proprietary code. It does not support all the features of the [official ST Tools](https://wiki.st.com/stm32mpu/wiki/Signing_tool). Use this tool with care. It is not affiliated with or endorsed by STMicroelectronics.
 
-## Installation
+## Build, test and install
 
-### Install Dependencies
+### Requirements
 
-#### Ubuntu
+- A C++17 compiler and a build tool such as Make.
+- CMake.
+- OpenSSL 3.0 or newer, including development headers.
+- For PKCS#11 signing: an OpenSSL PKCS#11 provider and the token's PKCS#11 module.
+- For the test suite: Python 3, OpenSC tools, SoftHSM2 and the PKCS#11 provider.
+
+On Ubuntu, install the build dependencies:
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y openssl libssl-dev python3 softhsm2 opensc pkcs11-provider
+sudo apt-get install -y build-essential cmake openssl libssl-dev
 ```
 
-## Build
+For the test suite, also install:
 
 ```sh
-cmake .
-make
+sudo apt-get install -y python3 softhsm2 opensc pkcs11-provider
 ```
 
-## Test
+### Build
+
+From the repository root, create a separate build directory:
+
+```sh
+mkdir -p build
+cd build
+cmake ..
+cmake --build .
+```
+
+The executable is created in `build/`. Before installation, run it as
+`./stm32mp-sign-tool` from that directory.
+
+### Test
+
+From the build directory:
 
 ```sh
 ctest -V
 ```
 
-## Install
+The suite covers v1 and v2.2 signing, header validation and SoftHSM signing.
+
+### Install
+
+From the build directory:
 
 ```sh
-sudo make install
+sudo cmake --build . --target install
 ```
 
-## Usage
+The examples below assume the installed `stm32mp-sign-tool` is on your `PATH`.
 
-### Sign a Firmware Image
+## Sign firmware images
 
-Generate an ECDSA key:
+The input must already contain a supported STM32 header. Signing automatically
+verifies the resulting signature before writing the output. The CLI does not
+provide a separate verification command.
+
+### [STM32MP15x](https://wiki.st.com/stm32mpu/wiki/STM32MP15_microprocessor) (header v1)
+
+Generate a private key and sign an existing image:
 
 ```sh
-openssl ecparam -name prime256v1 -genkey -out <private_key.pem>
+openssl ecparam -name prime256v1 -genkey -out private_key.pem
+
+stm32mp-sign-tool -k private_key.pem \
+    -i image.stm32 -o image.stm32.signed
 ```
 
-Sign a firmware image using the following command:
+To use brainpool instead, generate the key with `-name brainpoolP256t1`.
+
+### [STM32MP23x](https://wiki.st.com/stm32mpu/wiki/STM32MP23_microprocessor) and [STM32MP25x](https://wiki.st.com/stm32mpu/wiki/STM32MP25_microprocessor) (header v2.2)
+
+Provide exactly eight distinct public keys after one `-K` option, in table
+order. Select the signing key with `-x`, using an index from `0` to `7`.
+The private key supplied with `-k` must match that table entry.
+
+To create a new set of eight key pairs:
 
 ```sh
-stm32mp-sign-tool -k <private_key_file> -i <image.stm32> -o <image.stm32.signed>
+for index in 0 1 2 3 4 5 6 7
+do
+    openssl ecparam -name prime256v1 -genkey -out "private_key_$index.pem"
+    openssl pkey -in "private_key_$index.pem" -pubout -out "public_key_$index.pem"
+done
 ```
 
-### Sign a v2.2 Firmware Image
-
-The single-key signing example above applies to v1. For v2.2, supply exactly eight distinct public keys after `-K`, in table order. Use `-x` to select an index from `0` to `7`. The private key supplied with `-k` must match the selected public key. Duplicate public keys are rejected.
-
-Sign an existing v2.2 image with the key at index `3` and export its public-key table hash:
+Sign with the private key at index `3` and export the public-key table hash:
 
 ```sh
 stm32mp-sign-tool -k private_key_3.pem \
     -K public_key_0.pem public_key_1.pem \
-    public_key_2.pem public_key_3.pem \
-    public_key_4.pem public_key_5.pem \
-    public_key_6.pem public_key_7.pem -x 3 \
-    -i image_v2_2.stm32 -o signed_image_v2_2.stm32 -h public_key_table_hash.bin
+       public_key_2.pem public_key_3.pem \
+       public_key_4.pem public_key_5.pem \
+       public_key_6.pem public_key_7.pem \
+    -x 3 -i image_v2_2.stm32 -o signed_image_v2_2.stm32 \
+    -h public_key_table_hash.bin
 ```
 
-Add `-p <passphrase>` when using an encrypted private key. Omitting `-p` leaves password prompting to OpenSSL; `-p ""` explicitly supplies an empty password.
+Duplicate public keys are rejected. Keep the table in the same order used to
+calculate the device's provisioned OTP table hash: changing a key or its
+position changes the resulting hash.
 
-Signing rebuilds the authentication extension and normalizes the padding flag, extension length, and padding type. Existing decryption metadata is preserved; the tool does not encrypt or decrypt the payload.
+### Encrypted private keys
 
-For `-o`, missing parent directories are created recursively. If no `-o` is supplied, signing and verification happen in memory and no signed image is saved. Trailing bytes beyond the declared payload remain in the output; verification warns that they are not authenticated.
+Add `-p "your-passphrase"` to supply the private-key password. Omitting `-p`
+leaves password prompting to OpenSSL. `-p ""` explicitly supplies an empty
+password.
 
-### Sign a Firmware Image using a HSM Token
+## Sign with a PKCS#11 token
 
-Generate an ECDSA key:
+Install the OpenSSL PKCS#11 provider and your token's PKCS#11 module. Replace
+the module path and PIN below with values for your token, which must already
+be initialized.
+
+Generate a key pair on the token:
 
 ```sh
-pkcs11-tool --pin <pin> --module <Module Path> --keypairgen --key-type EC:prime256v1 --id <KeyID> --label <KeyLabel>
+PKCS11_MODULE=/path/to/vendor-pkcs11.so
+
+pkcs11-tool --module "$PKCS11_MODULE" --pin "YOUR_PIN" \
+    --keypairgen --key-type EC:prime256v1 --id 1 --label signing-key
 ```
 
-Sign a firmware image using the URI of the key:
+Sign a v1 image using the private key's URI:
 
 ```sh
-stm32mp-sign-tool -v -k "pkcs11:object=<KeyLabel>" [-m <Module Path>] -p <pin> -i <image.stm32> -o <image.stm32.signed>
+stm32mp-sign-tool -k "pkcs11:object=signing-key;type=private" \
+    -m "$PKCS11_MODULE" -p "YOUR_PIN" \
+    -i image.stm32 -o image.stm32.signed
 ```
 
-For v2.2 HSM signing, also supply eight public-key descriptors after one `-K` option, and `-x`, as in the v2.2 example. Both `-k` and `-K` accept PKCS#11 URIs. The selected public key must match the private signing key on the token. For v1 images, `-K` and `-x` are ignored with a warning.
+For v2.2, also supply `-K` and `-x` as in the
+[v2.2 example](#stm32mp23x-and-stm32mp25x-header-v22). Both `-k` and `-K`
+accept PKCS#11 URIs. A public-key descriptor can be written as
+`pkcs11:object=signing-key;type=public`. The selected public key must match
+the private signing key on the token.
 
-### Generating the public key hashes
+## Export public-key hashes
+
+Use `-h` to write a binary hash file while signing an image. To export only
+the hash, leave out `-i`.
+
+### Header v1: single-key hash
+
+Export `SHA256(public_key)` from a PEM private key:
 
 ```sh
-stm32mp-sign-tool -v -k <private_key_file> -h <hash output>
+stm32mp-sign-tool -k private_key.pem -h public_key_hash.bin
 ```
-or
+
+Or export it from a token key, using the module path configured above:
 
 ```sh
-stm32mp-sign-tool -v -k "pkcs11:object=<KeyLabel>" -p <pin> -h <hash output>
+stm32mp-sign-tool -k "pkcs11:object=signing-key;type=private" \
+    -m "$PKCS11_MODULE" -p "YOUR_PIN" -h public_key_hash.bin
 ```
 
+### Header v2.2: public-key table hash
 
-### v2.2 Public-Key Table Hash
+For v2.2, `-h` exports the 32-byte SHA-256 hash of the eight-entry public-key
+hash table. Each entry is `SHA256(algorithm_le32 || raw_public_key)`.
 
-The single-key hash commands above export `SHA256(public_key)` for v1. With a v2.2 input, `-h` instead exports the 32-byte hash of the eight-entry public-key hash table:
-
-To export the table hash without signing an image, omit `-i` and supply the eight public keys and index:
+To export the table hash without signing an image:
 
 ```sh
 stm32mp-sign-tool -k private_key_0.pem \
     -K public_key_0.pem public_key_1.pem \
-    public_key_2.pem public_key_3.pem \
-    public_key_4.pem public_key_5.pem \
-    public_key_6.pem public_key_7.pem -x 0 \
-    -h public_key_table_hash.bin
+       public_key_2.pem public_key_3.pem \
+       public_key_4.pem public_key_5.pem \
+       public_key_6.pem public_key_7.pem \
+    -x 0 -h public_key_table_hash.bin
 ```
 
-The CLI still requires `-k` and `-x` for this command, although table-hash generation only loads the public keys. Keep the public keys in the same order used to calculate the device's provisioned OTP table hash; changing a key or its position changes the resulting hash.
+The CLI still requires `-k` and `-x` for this command, although table-hash
+generation only loads the public keys. Without an input image, supplying
+`-K` and `-x` selects table-hash export.
 
+## Command-line reference
+
+| Option | Description |
+| --- | --- |
+| `-k KEY` | Private-key PEM file or PKCS#11 URI. Required. |
+| `-i IMAGE` | Input image with an STM32 header. Omit for hash-only export. |
+| `-o IMAGE` | Signed output image. Missing parent directories are created. |
+| `-K KEY0 … KEY7` | Eight public-key PEM files or PKCS#11 URIs, in table order. Use with `-x`. |
+| `-x INDEX` | Selected public-key index, from `0` to `7`. Use with `-K`. |
+| `-p PASSWORD` | Private-key passphrase or token PIN. |
+| `-m MODULE` | Path to the token's PKCS#11 module. |
+| `-h FILE` | Binary public-key hash output. This option is not a help flag. |
+| `-v` | Verbose output. |
+
+For v1 input images, `-K` and `-x` are ignored with a warning.
+
+## Image handling and limitations
+
+- If `-o` is omitted, signing and verification happen in memory. No signed
+  image is saved.
+- Signing rounds the declared payload length up to a multiple of 32 bytes,
+  inserting zero bytes before any trailing data.
+- For v2.2, signing rebuilds the authentication extension and normalizes the
+  padding flag, extension length and padding type.
+- Existing v2.2 decryption metadata is preserved. The tool does not encrypt
+  or decrypt the payload.
+- The v2.2 non-secure payload metadata and trailing data are preserved.
+  Bytes beyond the declared payload are not authenticated. v2.2 verification
+  emits a warning when they are present.
 
 ## License
 
-This project is licensed under the terms of the **GNU General Public License v3 (GPLv3)**. You are free to use, modify, and distribute this software under the conditions outlined in the GPLv3 license.
+This project is licensed under the terms of the **GNU General Public License v3 (GPLv3)**. You are free to use, modify and distribute this software under the conditions outlined in the GPLv3 license.
 
 For more information about the GPLv3 license, refer to the [LICENSE](LICENSE) file in this repository or visit [GNU's official page](https://www.gnu.org/licenses/gpl-3.0.html).
 
@@ -151,6 +260,6 @@ By submitting a pull request to this repository, you agree to the following term
 
 1. You certify that your contribution is your original work or that you have the necessary rights to submit it.
 2. You grant the project maintainers a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to:
-   - Use, modify, sublicense, and distribute your contribution under the terms of the **GPLv3**.
-   - Use, modify, sublicense, and distribute your contribution under alternative licenses, including commercial licenses.
+   - Use, modify, sublicense and distribute your contribution under the terms of the **GPLv3**.
+   - Use, modify, sublicense and distribute your contribution under alternative licenses, including commercial licenses.
 3. You understand that you retain the copyright to your contribution but agree it may be relicensed under these terms.
